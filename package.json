@@ -1,7 +1,7 @@
 {
-  "name": "@sterra/pico-bench",
-  "version": "0.0.2",
-  "description": "",
+  "name": "benching",
+  "version": "0.0.1",
+  "description": "💪 Lightweight benchmarking library for JavaScript.",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -18,6 +18,14 @@
   "keywords": [],
   "author": "Maze Heart",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sterrahq/benching.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sterrahq/benching/issues"
+  },
+  "homepage": "https://github.com/sterrahq/benching#readme",
   "devDependencies": {
     "tsup": "^8.5.0",
     "tsx": "^4.20.6",

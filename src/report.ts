@@ -1,39 +1,52 @@
-import { BenchResult } from "./types";
+import { bench } from "./bench";
+import type { BenchResult } from "./types";
 
-function fmt(ms: number) {
-  if (ms < 0.01) return `${(ms * 1000).toFixed(2)}µs`;
-  if (ms < 1) return `${ms.toFixed(3)}ms`;
-  return `${ms.toFixed(2)}ms`;
-}
+/**
+ * Formatting helper for the CLI
+ */
+const fmt = (n: number) =>
+  new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(n);
 
-export function report(r: BenchResult) {
-  console.log(`\nPicoBench — **${r.name}**`);
-  console.log(
-    `Runs:        ${r.runs} (Batch Size: ${
-      r.runs * (r.totalMs / r.meanMs) > r.runs
-        ? Math.round(r.totalMs / r.meanMs)
-        : 1
-    })`
-  );
-  console.log(`Mean:        ${fmt(r.meanMs)} **± ${fmt(r.ci95)}** (95% CI)`);
-  console.log(`Std Dev:     ${fmt(r.sdMs)}`);
-  console.log(`Min/Max:     ${fmt(r.minMs)} / ${fmt(r.maxMs)}`);
-  console.log(`**Ops/sec:** ${r.opsPerSec.toFixed(2)}`);
-  console.log("");
-}
+export async function runBenchmarks(
+  scenarios: Record<string, () => void | Promise<void>>
+) {
+  const results: BenchResult[] = [];
+  const names = Object.keys(scenarios);
+  const maxNameLen = Math.max(...names.map((n) => n.length));
 
-export function compare(results: BenchResult[]) {
-  console.log("\nPicoBench Comparison:");
-  const sorted = [...results].sort((a, b) => b.opsPerSec - a.opsPerSec);
-  const fastest = sorted[0];
+  console.log(`\nRunning ${names.length} benchmarks...\n`);
 
-  for (const r of sorted) {
-    const ratio = (fastest.opsPerSec / r.opsPerSec).toFixed(2);
+  for (const [name, fn] of Object.entries(scenarios)) {
+    console.log(`• ${name.padEnd(maxNameLen)} ... `);
+
+    const result = await bench(name, fn);
+    results.push(result);
+
     console.log(
-      `${r.name.padEnd(20)}  ${r.opsPerSec
-        .toFixed(2)
-        .padStart(12)} ops/sec   **x${ratio}**`
+      `\r✓ ${name.padEnd(maxNameLen)}  ${fmt(
+        Math.round(result.opsPerSec)
+      )} ops/sec\n`
     );
   }
-  console.log("");
+
+  console.log("\n" + "-".repeat(80));
+  console.log(
+    `${"Task".padEnd(maxNameLen)} | Ops/Sec       | Average   | Margin    | P99`
+  );
+  console.log("-".repeat(80));
+
+  results.sort((a, b) => b.opsPerSec - a.opsPerSec);
+
+  results.forEach((r) => {
+    const ops = fmt(Math.round(r.opsPerSec)).padEnd(13);
+    const mean = `${r.meanMs.toFixed(4)}ms`.padEnd(9);
+    const rme = `±${r.rme.toFixed(2)}%`.padEnd(9);
+    const p99 = `${r.p99Ms.toFixed(4)}ms`;
+
+    console.log(
+      `${r.name.padEnd(maxNameLen)} | ${ops} | ${mean} | ${rme} | ${p99}`
+    );
+  });
+
+  console.log("-".repeat(80) + "\n");
 }

@@ -1,28 +1,74 @@
 import type { BenchOptions, BenchResult } from "./types";
-import { autoBatch, calcSD, isAsyncFn, now } from "./utils";
+import { getLoopOverhead, getStats, now } from "./utils";
 
 export async function bench(
   name: string,
   fn: () => void | Promise<void>,
   options: BenchOptions = {}
 ): Promise<BenchResult> {
-  const runs = options.runs ?? 100;
-  const warmup = options.warmup ?? 5;
-  const useBatch = options.batch ?? true;
-  const isAsync = isAsyncFn(fn);
-
-  let batchSize = 1;
+  const runs = options.runs ?? 50;
+  const warmupTime = options.warmupTime ?? 100;
 
   /**
-   * Warmup for JIT compilation.
+   * Async Detectopn
    */
-  for (let i = 0; i < warmup; i++) await fn();
 
-  if (useBatch && !isAsync) {
-    batchSize = autoBatch(fn as () => void);
+  const firstReturn = fn();
+  const isAsync =
+    firstReturn &&
+    typeof (firstReturn as any).then === "function" &&
+    typeof (firstReturn as any).catch === "function";
+
+  if (isAsync) await firstReturn;
+
+  /**
+   * Auto-Batching Logic
+   */
+
+  let batchSize = options.batchSize || 1;
+
+  // Only auto-scale batch size for synchronous functions.
+  // Async functions usually have enough overhead that batch=1 is fine,
+  // and Promise.all batching distorts the test.
+  if (!options.batchSize && !isAsync) {
+    const tStart = now();
+    while (now() - tStart < 50) {
+      // Spend 50ms finding the sweet spot
+      const t1 = now();
+
+      for (let i = 0; i < batchSize; i++) (fn as () => void)();
+
+      const t2 = now();
+
+      if (t2 - t1 > 5) break; // If a batch takes > 5ms, it's good
+
+      batchSize *= 2;
+    }
   }
 
-  const times: number[] = [];
+  /**
+   * Warmup
+   */
+
+  const warmupEnd = now() + warmupTime;
+
+  while (now() < warmupEnd) {
+    if (isAsync) await fn();
+    else {
+      for (let i = 0; i < batchSize; i++) (fn as () => void)();
+    }
+  }
+
+  /**
+   * Measure Overhead for Sync only
+   */
+
+  const overhead = isAsync ? 0 : getLoopOverhead(batchSize);
+
+  /**
+   * Main Execution Loop
+   */
+  const samples: number[] = [];
 
   for (let i = 0; i < runs; i++) {
     const t1 = now();
@@ -30,37 +76,34 @@ export async function bench(
     if (isAsync) {
       await fn();
     } else {
-      for (let j = 0; j < batchSize; j++) fn();
+      for (let j = 0; j < batchSize; j++) (fn as () => void)();
     }
 
-    const ms = now() - t1;
-    const perOp = ms / batchSize;
+    const t2 = now();
 
-    times.push(perOp);
+    // Subtract overhead (clamped to 0 to avoid negative numbers on fast machines)
+    const rawElapsed = t2 - t1;
+    const netElapsed = Math.max(0, rawElapsed - overhead);
 
-    if (options.log) {
-      console.log(`${name} run ${i}: ${perOp.toFixed(4)}ms`);
-    }
+    // Store time per ONE operation only
+    samples.push(netElapsed / batchSize);
   }
 
-  const total = times.reduce((a, b) => a + b, 0);
-  const mean = total / runs;
-  const sd = calcSD(times, mean);
-
   /**
-   * Calculate Margin of Error (ME) for 95% Confidence Interval
+   * Calculate Result
    */
-  const ci95 = 1.96 * (sd / Math.sqrt(runs));
+  const stats = getStats(samples);
 
   return {
     name,
-    runs,
-    totalMs: total,
-    meanMs: mean,
-    sdMs: sd,
-    ci95,
-    minMs: Math.min(...times),
-    maxMs: Math.max(...times),
-    opsPerSec: 1000 / mean,
+    opsPerSec: 1000 / stats.mean,
+    meanMs: stats.mean,
+    minMs: stats.min,
+    maxMs: stats.max,
+    p75Ms: stats.p75,
+    p99Ms: stats.p99,
+    moe: stats.moe,
+    rme: stats.rme,
+    samples: runs,
   };
 }
